@@ -5,6 +5,15 @@ ESP32-S3 firmware for a Panlee 480x272 HMI panel (no touch) that acts as a
 module (relay outputs K1-K4, analog inputs AI1-AI4, digital inputs DI0-DI3),
 and displays everything on an LVGL dashboard titled "HMI-8Bit Curiosity".
 
+This project is the **Modbus master** half of a two-board setup. The
+**Modbus slave** it talks to is a PIC18F4550-based switch/relay I/O board -
+its firmware lives in a separate repository:
+[wngandu/PLC-PIC18F4550](https://github.com/wngandu/PLC-PIC18F4550). This
+HMI is useless without that (or a protocol-compatible) slave on the other
+end of the RS485 bus.
+
+![PLC I/O board](img1.jpg)
+
 ## Hardware
 
 - **MCU/board:** ESP32-S3 (QFN56, 8MB octal PSRAM, 16MB flash), Panlee
@@ -122,6 +131,51 @@ components/
   4 columns each - relay LEDs (K1-K4), DI lamps (DI0-DI3), AI bars
   (AI1-AI4, scaled 0-255 to match observed live values; adjust
   `AI_BAR_MAX` if the vendor documents a different actual full-scale).
+
+## Testing the slave directly from a terminal
+
+You don't need this HMI's firmware running to exercise the protocol - a
+terminal that can send raw hex over a serial port (e.g.
+[RealTerm](https://sourceforge.net/projects/realterm/), "Send Numbers"
+mode with `$`-prefixed hex bytes) wired to the RS485 bus at **9600 8N1**
+talks to the slave ([wngandu/PLC-PIC18F4550](https://github.com/wngandu/PLC-PIC18F4550))
+the same way this master does. All commands below are addressed to slave
+`0x01` and were captured against the real board - note that this slave's
+`0x03` replies omit the trailing CRC (a firmware quirk, not a spec
+deviation on the request side), while its `0x05` and `0x01` replies do
+include one.
+
+### Write Single Coil (`0x05`) - control K1-K4
+
+| Action | Send | Expect back |
+|---|---|---|
+| K1 ON  | `$01 $05 $00 $00 $FF $00 $8C $3A` | same 8 bytes, echoed verbatim |
+| K1 OFF | `$01 $05 $00 $00 $00 $00 $CD $CA` | same 8 bytes, echoed verbatim |
+| K2 ON  | `$01 $05 $00 $01 $FF $00 $DD $FA` | same 8 bytes, echoed verbatim |
+| K2 OFF | `$01 $05 $00 $01 $00 $00 $9C $0A` | same 8 bytes, echoed verbatim |
+| K3 ON  | `$01 $05 $00 $02 $FF $00 $2D $FA` | same 8 bytes, echoed verbatim |
+| K3 OFF | `$01 $05 $00 $02 $00 $00 $6C $0A` | same 8 bytes, echoed verbatim |
+| K4 ON  | `$01 $05 $00 $03 $FF $00 $7C $3A` | same 8 bytes, echoed verbatim |
+| K4 OFF | `$01 $05 $00 $03 $00 $00 $3D $CA` | same 8 bytes, echoed verbatim |
+
+### Read Coils (`0x01`) - real K1-K4 relay status
+
+| Read | Send | Expect back |
+|---|---|---|
+| K1-K4 status | `$01 $01 $00 $00 $00 $04 $3D $C9` | `01 01 01 [coilByte] [CRC_lo] [CRC_hi]` - 6 bytes. `coilByte` bit0=K1, bit1=K2, bit2=K3, bit3=K4 (e.g. K2+K4 ON -> `0x0A`) |
+
+### Read Holding Registers (`0x03`) - AI1-AI4 + DI0-DI3
+
+**No trailing CRC on the reply** - the byte count tells you where the frame actually ends.
+
+| Read | Send | Expect back |
+|---|---|---|
+| All (AI1-4 + DI-bits) | `$01 $03 $00 $00 $00 $05 $85 $C9` | `01 03 0A [AI1_hi][AI1_lo][AI2_hi][AI2_lo][AI3_hi][AI3_lo][AI4_hi][AI4_lo][DI_hi][DI_lo]` - 13 bytes, no CRC |
+| AI1 only | `$01 $03 $00 $00 $00 $01 $84 $0A` | `01 03 02 [AI1_hi][AI1_lo]` - 5 bytes, no CRC |
+| AI2 only | `$01 $03 $00 $01 $00 $01 $D5 $CA` | `01 03 02 [AI2_hi][AI2_lo]` - 5 bytes, no CRC |
+| AI3 only | `$01 $03 $00 $02 $00 $01 $25 $CA` | `01 03 02 [AI3_hi][AI3_lo]` - 5 bytes, no CRC |
+| AI4 only | `$01 $03 $00 $03 $00 $01 $74 $0A` | `01 03 02 [AI4_hi][AI4_lo]` - 5 bytes, no CRC |
+| DI bitmask only | `$01 $03 $00 $04 $00 $01 $C5 $CB` | `01 03 02 [DI_hi][DI_lo]` - 5 bytes, no CRC. `DI` bit0=DI0 .. bit3=DI3 |
 
 ## Known limitations / assumptions
 
