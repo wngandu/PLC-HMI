@@ -1,0 +1,9 @@
+# ESP-IDF build output
+build/
+managed_components/
+dependencies.lock
+sdkconfig.old
+
+# Editor/OS cruft
+.vscode/
+.DS_Store
